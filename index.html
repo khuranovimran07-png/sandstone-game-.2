@@ -1,521 +1,1138 @@
+extends Node3D
 
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Tactical Strike 3D</title>
-<style>
-* { box-sizing:border-box; }
-body {
-  margin:0; overflow:hidden;
-  background:#101820; color:white;
-  font-family:Arial,sans-serif;
-  touch-action:none; user-select:none;
-}
-canvas { display:block; }
-#hud {
- position:fixed; inset:0; pointer-events:none;
-}
-#top {
- position:absolute; top:12px; left:0; width:100%;
- display:flex; justify-content:space-between;
- padding:0 18px; font-size:17px;
- text-shadow:0 2px 4px black;
-}
-#health {
- position:absolute; bottom:20px; left:18px;
- background:#17252ddd; padding:10px 15px;
- border-radius:8px; font-weight:bold;
-}
-#ammo {
- position:absolute; bottom:20px; right:20px;
- font-size:22px; font-weight:bold;
-}
-#crosshair {
- position:absolute; top:50%; left:50%;
- transform:translate(-50%,-50%);
- font-size:28px; color:white;
- text-shadow:0 0 4px black;
-}
-#joystick {
- position:absolute; bottom:45px; left:35px;
- width:125px; height:125px;
- border-radius:50%;
- background:#ffffff22;
- border:2px solid #ffffff66;
- pointer-events:auto;
-}
-#stick {
- position:absolute; width:52px; height:52px;
- left:34px; top:34px; border-radius:50%;
- background:#ffffff99;
-}
-.control {
- position:absolute; pointer-events:auto;
- border:2px solid #ffffff88;
- background:#263746bb; color:white;
- border-radius:50%; font-size:13px;
- font-weight:bold; display:flex;
- align-items:center; justify-content:center;
-}
-#fire { right:35px; bottom:85px; width:83px;height:83px;background:#b73535bb; }
-#jump { right:130px; bottom:42px;width:57px;height:57px; }
-#reload { right:35px; bottom:185px;width:57px;height:57px; }
-#crouch { right:130px; bottom:115px;width:57px;height:57px; }
-#hint {
- position:absolute; top:55px; width:100%;
- text-align:center; color:#ddd; font-size:12px;
-}
-#start {
- position:fixed; inset:0; background:#101820ee;
- display:flex; flex-direction:column;
- align-items:center; justify-content:center;
- z-index:10; text-align:center; padding:20px;
-}
-#start h1 {font-size:35px;color:#e5a84b;}
-#start button {
- background:#d89b3c; border:0; padding:16px 40px;
- font-size:19px; font-weight:bold; border-radius:9px;
-}
-#start p {color:#ccc;line-height:1.6;}
-</style>
-</head>
-<body>
-
-<div id="start">
- <h1>TACTICAL STRIKE 3D</h1>
- <p>Мобильный тактический шутер<br>
- Уничтожай противников и исследуй карту</p>
- <button id="play">ИГРАТЬ</button>
- <p>Лучше играть горизонтально</p>
-</div>
-
-<div id="hud">
- <div id="top">
-  <span>TACTICAL STRIKE</span>
-  <span id="score">УБИЙСТВА: 0</span>
- </div>
- <div id="hint">Тренировочная карта</div>
- <div id="crosshair">+</div>
- <div id="health">♥ 100 HP</div>
- <div id="ammo">30 / 90</div>
-
- <div id="joystick"><div id="stick"></div></div>
-
- <div class="control" id="fire">ОГОНЬ</div>
- <div class="control" id="jump">ПРЫЖОК</div>
- <div class="control" id="reload">R</div>
- <div class="control" id="crouch">↓</div>
-</div>
-
-<script type="module">
-import * as THREE from
-'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-
-let scene, camera, renderer;
-let clock = new THREE.Clock();
-
-let yaw = 0, pitch = 0;
-let moveX = 0, moveY = 0;
-let health = 100;
-let ammo = 30;
-let kills = 0;
-let shooting = false;
-let reloading = false;
-let jumpVelocity = 0;
-let onGround = true;
-let crouching = false;
-
-const bots = [];
-const walls = [];
-const raycaster = new THREE.Raycaster();
-const direction = new THREE.Vector3();
-
-const player = new THREE.Vector3(0,1.7,8);
-
-function material(color, roughness=0.8) {
- return new THREE.MeshStandardMaterial({
-  color, roughness
- });
-}
-
-function box(x,y,z,sx,sy,sz,color) {
- const mesh = new THREE.Mesh(
-  new THREE.BoxGeometry(sx,sy,sz),
-  material(color)
- );
- mesh.position.set(x,y,z);
- mesh.castShadow = true;
- mesh.receiveShadow = true;
- scene.add(mesh);
- walls.push(mesh);
- return mesh;
-}
-
-function init() {
- scene = new THREE.Scene();
- scene.background = new THREE.Color(0x91a9b5);
- scene.fog = new THREE.Fog(0x91a9b5,25,90);
-
- camera = new THREE.PerspectiveCamera(
-  75, innerWidth/innerHeight,0.1,150
- );
-
- renderer = new THREE.WebGLRenderer({
-  antialias:true,
-  powerPreference:'high-performance'
- });
- renderer.setSize(innerWidth,innerHeight);
- renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
- renderer.shadowMap.enabled = true;
- renderer.shadowMap.type = THREE.PCFSoftShadowMap;
- renderer.outputColorSpace = THREE.SRGBColorSpace;
- renderer.toneMapping = THREE.ACESFilmicToneMapping;
- renderer.toneMappingExposure = 1.2;
- document.body.appendChild(renderer.domElement);
-
- // Освещение
- const ambient = new THREE.HemisphereLight(
-  0xddeeff,0x59604b,2
- );
- scene.add(ambient);
-
- const sun = new THREE.DirectionalLight(0xffe0b0,3);
- sun.position.set(-15,30,10);
- sun.castShadow = true;
- sun.shadow.mapSize.set(1024,1024);
- sun.shadow.camera.left = -35;
- sun.shadow.camera.right = 35;
- sun.shadow.camera.top = 35;
- sun.shadow.camera.bottom = -35;
- scene.add(sun);
-
- // Земля
- const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(100,100),
-  material(0x777b70)
- );
- ground.rotation.x = -Math.PI/2;
- ground.receiveShadow = true;
- scene.add(ground);
-
- // Дороги и карта
- box(0,0.1,0,14,0.2,45,0x555957);
-
- // Здания
- box(-12,3,0,7,6,16,0xc0ad8e);
- box(12,3,-8,8,6,17,0xb6a28b);
- box(-12,3,-22,8,6,10,0xaaa18e);
- box(12,3,19,8,6,10,0x8c978c);
-
- // Стены и укрытия
- box(-4,1,1,1,2,9,0xc1b59c);
- box(4,1,-5,1,2,10,0xc1b59c);
- box(0,1,-14,9,2,1,0x998e7a);
- box(-7,0.8,-10,3,1.6,3,0x827b6b);
- box(8,0.8,5,3,1.6,3,0x827b6b);
- box(0,0.6,12,4,1.2,2,0x817766);
-
- // Декоративные ящики
- for(let i=0;i<8;i++){
-  const x = Math.random()*22-11;
-  const z = Math.random()*35-17;
-  box(x,0.6,z,1.3,1.2,1.3,0x786044);
- }
-
- // Оружие от первого лица
- const gun = new THREE.Group();
-
- const body = new THREE.Mesh(
-  new THREE.BoxGeometry(0.16,0.18,0.65),
-  material(0x20262b)
- );
- body.position.set(0,0,-0.3);
- gun.add(body);
-
- const barrel = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.035,0.035,0.48,10),
-  material(0x111619)
- );
- barrel.rotation.x = Math.PI/2;
- barrel.position.set(0,0,-0.78);
- gun.add(barrel);
-
- const grip = new THREE.Mesh(
-  new THREE.BoxGeometry(0.12,0.27,0.15),
-  material(0x3c3933)
- );
- grip.position.set(0,-0.18,-0.2);
- gun.add(grip);
-
- camera.add(gun);
- gun.position.set(0.34,-0.34,-0.65);
- scene.add(camera);
-
- camera.position.copy(player);
-
- // Противники
- for(let i=0;i<7;i++) createBot(
-  Math.random()*15-7.5,
-  -5-Math.random()*25
- );
-
- window.addEventListener('resize',resize);
- animate();
-}
-
-function createBot(x,z) {
- const bot = new THREE.Group();
-
- const uniform = material(0x8b3c32);
- const skin = material(0xc28e69);
- const dark = material(0x303b36);
-
- const torso = new THREE.Mesh(
-  new THREE.BoxGeometry(0.65,0.9,0.35),uniform
- );
- torso.position.y=1.15;
- torso.castShadow=true;
- bot.add(torso);
-
- const head = new THREE.Mesh(
-  new THREE.SphereGeometry(0.23,12,10),skin
- );
- head.position.y=1.85;
- bot.add(head);
-
- const legs = new THREE.Mesh(
-  new THREE.BoxGeometry(0.48,0.65,0.3),dark
- );
- legs.position.y=0.4;
- bot.add(legs);
-
- bot.position.set(x,0,z);
- bot.userData.hp=100;
- bot.userData.phase=Math.random()*6;
- scene.add(bot);
- bots.push(bot);
-}
-
-function resize(){
- camera.aspect=innerWidth/innerHeight;
- camera.updateProjectionMatrix();
- renderer.setSize(innerWidth,innerHeight);
-}
-
-function reload(){
- if(reloading || ammo===30) return;
- reloading=true;
- setTimeout(()=>{
-  ammo=30;
-  document.getElementById('ammo').textContent=ammo+' / 90';
-  reloading=false;
- },1400);
-}
-
-function shoot(){
- if(ammo<=0 || reloading) {
-  reload();
-  return;
- }
-
- ammo--;
- document.getElementById('ammo').textContent=ammo+' / 90';
-
- raycaster.setFromCamera(
-  new THREE.Vector2(0,0),camera
- );
-
- const objects=[];
- bots.forEach(b=>{
-  if(b.visible) b.traverse(o=>{
-   if(o.isMesh) objects.push(o);
-  });
- });
-
- const hits=raycaster.intersectObjects(objects,false);
-
- if(hits.length){
-  let target=hits[0].object.parent;
-  while(target && !bots.includes(target))
-   target=target.parent;
-
-  if(target){
-   target.userData.hp-=35;
-   if(target.userData.hp<=0){
-    target.visible=false;
-    kills++;
-    document.getElementById('score').textContent=
-     'УБИЙСТВА: '+kills;
-    setTimeout(()=>{
-     target.position.set(
-      Math.random()*16-8,0,-10-Math.random()*25
-     );
-     target.userData.hp=100;
-     target.visible=true;
-    },2500);
-   }
-  }
- }
-
- camera.rotation.x += 0.008;
-}
-
-function animate(){
- requestAnimationFrame(animate);
- const dt=Math.min(clock.getDelta(),0.05);
-
- // Движение
- const speed=crouching?2:5;
- const forward=new THREE.Vector3(
-  -Math.sin(yaw),0,-Math.cos(yaw)
- );
- const right=new THREE.Vector3(
-  Math.cos(yaw),0,-Math.sin(yaw)
- );
-
- const movement=forward.multiplyScalar(-moveY)
-  .add(right.multiplyScalar(moveX));
-
- if(movement.length()>1) movement.normalize();
-
- player.addScaledVector(movement,speed*dt);
-
- // Прыжок
- player.y+=jumpVelocity*dt;
- jumpVelocity-=18*dt;
-
- if(player.y<=1.7){
-  player.y=1.7;
-  jumpVelocity=0;
-  onGround=true;
- }
-
- // Ограничения карты
- player.x=THREE.MathUtils.clamp(player.x,-20,20);
- player.z=THREE.MathUtils.clamp(player.z,-35,35);
-
- camera.position.copy(player);
- camera.position.y=crouching?1.1:player.y;
- camera.rotation.order='YXZ';
- camera.rotation.y=yaw;
- camera.rotation.x=pitch;
-
- // Боты
- bots.forEach(bot=>{
-  if(!bot.visible) return;
-  bot.userData.phase+=dt*2;
-  bot.position.x+=Math.sin(bot.userData.phase)*dt*0.3;
- });
-
- renderer.render(scene,camera);
-}
-
-// Стрельба
-document.getElementById('fire').addEventListener(
- 'pointerdown',e=>{
-  e.preventDefault();
-  shooting=true;
-  shoot();
- });
-document.getElementById('fire').addEventListener(
- 'pointerup',()=>shooting=false);
-document.getElementById('fire').addEventListener(
- 'pointercancel',()=>shooting=false);
-
-let lastShot=0;
-function autoFire(){
- if(shooting && performance.now()-lastShot>150){
-  lastShot=performance.now();
-  shoot();
- }
- requestAnimationFrame(autoFire);
-}
-autoFire();
-
-// Кнопки
-document.getElementById('jump').onclick=()=>{
- if(onGround){
-  jumpVelocity=7;
-  onGround=false;
- }
-};
-document.getElementById('reload').onclick=reload;
-document.getElementById('crouch').onclick=()=>{
- crouching=!crouching;
-};
-
-// Джойстик
-const joystick=document.getElementById('joystick');
-const stick=document.getElementById('stick');
-let joyId=null;
-
-joystick.addEventListener('pointerdown',e=>{
- joyId=e.pointerId;
- joystick.setPointerCapture(joyId);
- updateJoy(e);
-});
-
-joystick.addEventListener('pointermove',e=>{
- if(e.pointerId===joyId) updateJoy(e);
-});
-
-function updateJoy(e){
- const r=joystick.getBoundingClientRect();
- let dx=e.clientX-(r.left+r.width/2);
- let dy=e.clientY-(r.top+r.height/2);
- const max=43;
- const len=Math.hypot(dx,dy);
- if(len>max){dx*=max/len;dy*=max/len;}
- stick.style.left=(34+dx)+'px';
- stick.style.top=(34+dy)+'px';
- moveX=dx/max;
- moveY=dy/max;
-}
-
-function resetJoy(){
- joyId=null;
- moveX=0;
- moveY=0;
- stick.style.left='34px';
- stick.style.top='34px';
-}
-joystick.addEventListener('pointerup',resetJoy);
-joystick.addEventListener('pointercancel',resetJoy);
-
-// Обзор камеры пальцем
-let lookId=null,lastX=0,lastY=0;
-
-document.addEventListener('pointerdown',e=>{
- if(e.target.closest('.control') ||
-    e.target.closest('#joystick')) return;
- if(e.clientX<innerWidth*0.35) return;
- lookId=e.pointerId;
- lastX=e.clientX;
- lastY=e.clientY;
-});
-
-document.addEventListener('pointermove',e=>{
- if(e.pointerId!==lookId) return;
- const dx=e.clientX-lastX;
- const dy=e.clientY-lastY;
- yaw-=dx*0.005;
- pitch-=dy*0.004;
- pitch=THREE.MathUtils.clamp(pitch,-1.35,1.35);
- lastX=e.clientX;
- lastY=e.clientY;
-});
-
-document.addEventListener('pointerup',e=>{
- if(e.pointerId===lookId) lookId=null;
-});
-
-// Старт
-document.getElementById('play').onclick=()=>{
- document.getElementById('start').style.display='none';
- init();
-};
-</script>
-</body>
-</html>
+# ============================================================
+# JOPIKS STRIKE
+# Автор: Jopiks Strike
+# Один файл — мобильный 3D FPS
+# Godot 4.x
+#
+# Управление:
+# Телефон:
+#   ◀ ▲ ▼ ▶ — движение
+#   FIRE    — стрельба
+#   RELOAD  — перезарядка
+#   JUMP    — прыжок
+#
+# ПК:
+#   WASD    — движение
+#   Мышь    — обзор
+#   ЛКМ     — стрельба
+#   R       — перезарядка
+#   SPACE   — прыжок
+# ============================================================
+
+
+var player: CharacterBody3D
+var camera: Camera3D
+var hud: CanvasLayer
+
+var hp_label: Label
+var ammo_label: Label
+var score_label: Label
+var message_label: Label
+
+var enemies: Array[CharacterBody3D] = []
+
+var score := 0
+var round_number := 1
+var round_time := 90.0
+
+var hp := 100
+var ammo := 18
+var reserve_ammo := 72
+
+var firing := false
+var reloading := false
+
+var fire_timer := 0.0
+var reload_timer := 0.0
+
+var camera_pitch := 0.0
+
+var mobile_move := Vector2.ZERO
+
+const PLAYER_SPEED := 6.5
+const JUMP_POWER := 5.2
+const GRAVITY := 15.0
+
+const MAGAZINE := 18
+
+const MOUSE_SENSITIVITY := 0.0025
+
+
+# ============================================================
+# START
+# ============================================================
+
+func _ready() -> void:
+
+    create_world()
+    create_arena()
+    create_player()
+    create_hud()
+
+    start_round()
+
+    Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# ============================================================
+# MAIN LOOP
+# ============================================================
+
+func _process(delta: float) -> void:
+
+    round_time -= delta
+
+    fire_timer = max(
+        fire_timer - delta,
+        0.0
+    )
+
+    if reloading:
+
+        reload_timer -= delta
+
+        if reload_timer <= 0.0:
+            finish_reload()
+
+
+    enemies = enemies.filter(
+        func(enemy):
+            return is_instance_valid(enemy)
+    )
+
+
+    if round_time <= 0.0:
+        next_round()
+
+
+# ============================================================
+# WORLD
+# ============================================================
+
+func create_world() -> void:
+
+    var world := WorldEnvironment.new()
+
+    var environment := Environment.new()
+
+    environment.background_mode = Environment.BG_COLOR
+
+    environment.background_color = Color(
+        "#071019"
+    )
+
+    environment.ambient_light_source = (
+        Environment.AMBIENT_SOURCE_COLOR
+    )
+
+    environment.ambient_light_color = Color(
+        "#aab9cf"
+    )
+
+    environment.ambient_light_energy = 0.65
+
+    world.environment = environment
+
+    add_child(world)
+
+
+    var sun := DirectionalLight3D.new()
+
+    sun.rotation_degrees = Vector3(
+        -55,
+        -25,
+        0
+    )
+
+    sun.light_energy = 1.15
+
+    sun.shadow_enabled = true
+
+    add_child(sun)
+
+
+# ============================================================
+# ARENA
+# ============================================================
+
+func create_arena() -> void:
+
+    create_box(
+        Vector3(0,-0.5,0),
+        Vector3(42,1,34),
+        Color("#263343")
+    )
+
+    create_box(
+        Vector3(0,3,-17),
+        Vector3(42,6,1),
+        Color("#3d4c60")
+    )
+
+    create_box(
+        Vector3(0,3,17),
+        Vector3(42,6,1),
+        Color("#3d4c60")
+    )
+
+    create_box(
+        Vector3(-21,3,0),
+        Vector3(1,6,34),
+        Color("#3d4c60")
+    )
+
+    create_box(
+        Vector3(21,3,0),
+        Vector3(1,6,34),
+        Color("#3d4c60")
+    )
+
+
+    # Центральные укрытия
+
+    create_box(
+        Vector3(-7,1,0),
+        Vector3(3,2,7),
+        Color("#536b83")
+    )
+
+    create_box(
+        Vector3(7,1,0),
+        Vector3(3,2,7),
+        Color("#536b83")
+    )
+
+    create_box(
+        Vector3(0,1,-7),
+        Vector3(7,2,3),
+        Color("#536b83")
+    )
+
+    create_box(
+        Vector3(0,1,7),
+        Vector3(7,2,3),
+        Color("#536b83")
+    )
+
+
+func create_box(
+    position: Vector3,
+    size: Vector3,
+    color: Color
+) -> void:
+
+    var body := StaticBody3D.new()
+
+    body.position = position
+
+
+    var mesh := MeshInstance3D.new()
+
+    var box := BoxMesh.new()
+
+    box.size = size
+
+    mesh.mesh = box
+
+
+    var material := StandardMaterial3D.new()
+
+    material.albedo_color = color
+
+    material.roughness = 0.85
+
+    mesh.material_override = material
+
+    body.add_child(mesh)
+
+
+    var collision := CollisionShape3D.new()
+
+    var shape := BoxShape3D.new()
+
+    shape.size = size
+
+    collision.shape = shape
+
+    body.add_child(collision)
+
+
+    add_child(body)
+
+
+# ============================================================
+# PLAYER
+# ============================================================
+
+func create_player() -> void:
+
+    player = CharacterBody3D.new()
+
+    player.position = Vector3(
+        0,
+        1,
+        11
+    )
+
+    add_child(player)
+
+
+    var collision := CollisionShape3D.new()
+
+    var capsule := CapsuleShape3D.new()
+
+    capsule.radius = 0.38
+    capsule.height = 1.75
+
+    collision.shape = capsule
+
+    collision.position.y = 0.88
+
+    player.add_child(collision)
+
+
+    camera = Camera3D.new()
+
+    camera.position = Vector3(
+        0,
+        0.72,
+        0
+    )
+
+    camera.fov = 78
+
+    player.add_child(camera)
+
+
+# ============================================================
+# PLAYER MOVEMENT
+# ============================================================
+
+func _physics_process(delta: float) -> void:
+
+    if not is_instance_valid(player):
+        return
+
+
+    var keyboard := Input.get_vector(
+        "ui_left",
+        "ui_right",
+        "ui_up",
+        "ui_down"
+    )
+
+
+    var movement := keyboard
+
+
+    if mobile_move.length() > 0.05:
+        movement = mobile_move
+
+
+    var direction := (
+        player.transform.basis *
+        Vector3(
+            movement.x,
+            0,
+            movement.y
+        )
+    ).normalized()
+
+
+    if direction:
+
+        player.velocity.x = (
+            direction.x *
+            PLAYER_SPEED
+        )
+
+        player.velocity.z = (
+            direction.z *
+            PLAYER_SPEED
+        )
+
+    else:
+
+        player.velocity.x = move_toward(
+            player.velocity.x,
+            0,
+            PLAYER_SPEED * 7 * delta
+        )
+
+        player.velocity.z = move_toward(
+            player.velocity.z,
+            0,
+            PLAYER_SPEED * 7 * delta
+        )
+
+
+    if not player.is_on_floor():
+
+        player.velocity.y -= (
+            GRAVITY * delta
+        )
+
+
+    player.move_and_slide()
+
+
+    if firing:
+        shoot()
+
+
+# ============================================================
+# MOUSE
+# ============================================================
+
+func _unhandled_input(event: InputEvent) -> void:
+
+    if event is InputEventMouseMotion:
+
+        if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+
+            player.rotate_y(
+                -event.relative.x *
+                MOUSE_SENSITIVITY
+            )
+
+            camera_pitch = clamp(
+                camera_pitch -
+                event.relative.y *
+                MOUSE_SENSITIVITY,
+                -1.3,
+                1.3
+            )
+
+            camera.rotation.x = camera_pitch
+
+
+    if event is InputEventMouseButton:
+
+        if (
+            event.button_index ==
+            MOUSE_BUTTON_LEFT
+        ):
+
+            firing = event.pressed
+
+
+    if event is InputEventKey:
+
+        if (
+            event.pressed and
+            event.keycode == KEY_R
+        ):
+
+            begin_reload()
+
+
+        if (
+            event.pressed and
+            event.keycode == KEY_SPACE
+        ):
+
+            jump()
+
+
+        if (
+            event.pressed and
+            event.keycode == KEY_ESCAPE
+        ):
+
+            Input.mouse_mode = (
+                Input.MOUSE_MODE_VISIBLE
+            )
+
+
+# ============================================================
+# JUMP
+# ============================================================
+
+func jump() -> void:
+
+    if player.is_on_floor():
+
+        player.velocity.y = JUMP_POWER
+
+
+# ============================================================
+# SHOOT
+# ============================================================
+
+func shoot() -> void:
+
+    if reloading:
+        return
+
+    if fire_timer > 0:
+        return
+
+
+    if ammo <= 0:
+
+        begin_reload()
+
+        return
+
+
+    ammo -= 1
+
+    fire_timer = 0.11
+
+
+    var origin := (
+        camera.global_position
+    )
+
+
+    var destination := (
+        origin -
+        camera.global_transform.basis.z *
+        120.0
+    )
+
+
+    var query := (
+        PhysicsRayQueryParameters3D
+        .create(
+            origin,
+            destination
+        )
+    )
+
+
+    query.exclude = [player]
+
+
+    var result := (
+        get_world_3d()
+        .direct_space_state
+        .intersect_ray(query)
+    )
+
+
+    if result:
+
+        var object = result.get(
+            "collider"
+        )
+
+
+        if object:
+
+            if object.has_method(
+                "damage"
+            ):
+
+                object.damage(34)
+
+
+    update_hud()
+
+
+# ============================================================
+# RELOAD
+# ============================================================
+
+func begin_reload() -> void:
+
+    if reloading:
+        return
+
+    if ammo >= MAGAZINE:
+        return
+
+    if reserve_ammo <= 0:
+        return
+
+
+    reloading = true
+
+    reload_timer = 1.2
+
+    message_label.text = (
+        "RELOADING..."
+    )
+
+
+func finish_reload() -> void:
+
+    var needed := (
+        MAGAZINE - ammo
+    )
+
+
+    var amount := min(
+        needed,
+        reserve_ammo
+    )
+
+
+    ammo += amount
+
+    reserve_ammo -= amount
+
+    reloading = false
+
+    message_label.text = ""
+
+    update_hud()
+
+
+# ============================================================
+# PLAYER DAMAGE
+# ============================================================
+
+func player_damage(amount: int) -> void:
+
+    hp -= amount
+
+    hp = max(
+        hp,
+        0
+    )
+
+
+    if hp <= 0:
+
+        hp = 100
+
+        ammo = MAGAZINE
+
+        reserve_ammo = 72
+
+        player.position = Vector3(
+            0,
+            1,
+            11
+        )
+
+
+    update_hud()
+
+
+# ============================================================
+# ENEMIES
+# ============================================================
+
+func start_round() -> void:
+
+    round_time = 90.0
+
+
+    var spawn_points := [
+
+        Vector3(-14,1,-10),
+
+        Vector3(14,1,-10),
+
+        Vector3(-14,1,10),
+
+        Vector3(14,1,10),
+
+        Vector3(0,1,-14)
+
+    ]
+
+
+    for position in spawn_points:
+
+        create_enemy(
+            position
+        )
+
+
+func create_enemy(
+    position: Vector3
+) -> void:
+
+    var enemy := CharacterBody3D.new()
+
+    enemy.position = position
+
+    add_child(enemy)
+
+
+    var collision := CollisionShape3D.new()
+
+    var capsule := CapsuleShape3D.new()
+
+    capsule.radius = 0.45
+    capsule.height = 1.8
+
+    collision.shape = capsule
+
+    collision.position.y = 0.9
+
+    enemy.add_child(collision)
+
+
+    var mesh := MeshInstance3D.new()
+
+    var capsule_mesh := CapsuleMesh.new()
+
+    capsule_mesh.radius = 0.45
+
+    capsule_mesh.height = 1.8
+
+    mesh.mesh = capsule_mesh
+
+    mesh.position.y = 0.9
+
+
+    var material := StandardMaterial3D.new()
+
+    material.albedo_color = Color(
+        "#d85a5a"
+    )
+
+    mesh.material_override = material
+
+    enemy.add_child(mesh)
+
+
+    enemy.set_meta(
+        "hp",
+        100
+    )
+
+    enemy.set_meta(
+        "attack",
+        0.0
+    )
+
+
+    enemies.append(enemy)
+
+
+func update_enemies(delta: float) -> void:
+
+    for enemy in enemies:
+
+        if not is_instance_valid(enemy):
+            continue
+
+
+        var distance := (
+            enemy.global_position
+            .distance_to(
+                player.global_position
+            )
+        )
+
+
+        var direction := (
+            enemy.global_position
+            .direction_to(
+                player.global_position
+            )
+        )
+
+
+        if distance > 4:
+
+            enemy.velocity.x = (
+                direction.x * 2.2
+            )
+
+            enemy.velocity.z = (
+                direction.z * 2.2
+            )
+
+        else:
+
+            enemy.velocity.x = 0
+            enemy.velocity.z = 0
+
+
+            var attack := float(
+                enemy.get_meta(
+                    "attack"
+                )
+            )
+
+
+            attack -= delta
+
+
+            if attack <= 0:
+
+                player_damage(8)
+
+                attack = 0.8
+
+
+            enemy.set_meta(
+                "attack",
+                attack
+            )
+
+
+        if not enemy.is_on_floor():
+
+            enemy.velocity.y -= (
+                GRAVITY * delta
+            )
+
+
+        enemy.move_and_slide()
+
+
+# ============================================================
+# ENEMY DAMAGE
+# ============================================================
+
+func damage_enemy(
+    enemy: CharacterBody3D,
+    amount: int
+) -> void:
+
+    var enemy_hp := int(
+        enemy.get_meta(
+            "hp"
+        )
+    )
+
+
+    enemy_hp -= amount
+
+
+    if enemy_hp <= 0:
+
+        score += 100
+
+        enemies.erase(enemy)
+
+        enemy.queue_free()
+
+        update_hud()
+
+        if enemies.is_empty():
+
+            next_round()
+
+    else:
+
+        enemy.set_meta(
+            "hp",
+            enemy_hp
+        )
+
+
+# ============================================================
+# ROUND
+# ============================================================
+
+func next_round() -> void:
+
+    for enemy in enemies:
+
+        if is_instance_valid(enemy):
+
+            enemy.queue_free()
+
+
+    enemies.clear()
+
+
+    round_number += 1
+
+    start_round()
+
+
+# ============================================================
+# HUD
+# ============================================================
+
+func create_hud() -> void:
+
+    hud = CanvasLayer.new()
+
+    add_child(hud)
+
+
+    score_label = Label.new()
+
+    score_label.position = Vector2(
+        24,
+        20
+    )
+
+    score_label.add_theme_font_size_override(
+        "font_size",
+        18
+    )
+
+    hud.add_child(
+        score_label
+    )
+
+
+    hp_label = Label.new()
+
+    hp_label.position = Vector2(
+        24,
+        650
+    )
+
+    hp_label.add_theme_font_size_override(
+        "font_size",
+        25
+    )
+
+    hud.add_child(
+        hp_label
+    )
+
+
+    ammo_label = Label.new()
+
+    ammo_label.position = Vector2(
+        1060,
+        650
+    )
+
+    ammo_label.add_theme_font_size_override(
+        "font_size",
+        25
+    )
+
+    hud.add_child(
+        ammo_label
+    )
+
+
+    message_label = Label.new()
+
+    message_label.position = Vector2(
+        560,
+        610
+    )
+
+    message_label.add_theme_font_size_override(
+        "font_size",
+        20
+    )
+
+    hud.add_child(
+        message_label
+    )
+
+
+    var crosshair := Label.new()
+
+    crosshair.text = "+"
+
+    crosshair.position = Vector2(
+        635,
+        345
+    )
+
+    crosshair.add_theme_font_size_override(
+        "font_size",
+        28
+    )
+
+    hud.add_child(
+        crosshair
+    )
+
+
+    create_mobile_buttons()
+
+    update_hud()
+
+
+# ============================================================
+# MOBILE BUTTONS
+# ============================================================
+
+func create_mobile_buttons() -> void:
+
+
+    var fire := Button.new()
+
+    fire.text = "FIRE"
+
+    fire.position = Vector2(
+        1080,
+        500
+    )
+
+    fire.size = Vector2(
+        140,
+        80
+    )
+
+
+    fire.button_down.connect(
+        func():
+            firing = true
+    )
+
+
+    fire.button_up.connect(
+        func():
+            firing = false
+    )
+
+
+    hud.add_child(
+        fire
+    )
+
+
+    var reload := Button.new()
+
+    reload.text = "RELOAD"
+
+    reload.position = Vector2(
+        1060,
+        590
+    )
+
+    reload.size = Vector2(
+        140,
+        55
+    )
+
+
+    reload.pressed.connect(
+        begin_reload
+    )
+
+
+    hud.add_child(
+        reload
+    )
+
+
+    var jump_button := Button.new()
+
+    jump_button.text = "JUMP"
+
+    jump_button.position = Vector2(
+        900,
+        600
+    )
+
+    jump_button.size = Vector2(
+        130,
+        55
+    )
+
+
+    jump_button.pressed.connect(
+        jump
+    )
+
+
+    hud.add_child(
+        jump_button
+    )
+
+
+    create_move_button(
+        "▲",
+        Vector2(80,510),
+        Vector2(0,-1)
+    )
+
+
+    create_move_button(
+        "▼",
+        Vector2(80,650),
+        Vector2(0,1)
+    )
+
+
+    create_move_button(
+        "◀",
+        Vector2(10,585),
+        Vector2(-1,0)
+    )
+
+
+    create_move_button(
+        "▶",
+        Vector2(150,585),
+        Vector2(1,0)
+    )
+
+
+func create_move_button(
+    text_value: String,
+    position: Vector2,
+    direction: Vector2
+) -> void:
+
+    var button := Button.new()
+
+    button.text = text_value
+
+    button.position = position
+
+    button.size = Vector2(
+        65,
+        55
+    )
+
+
+    button.button_down.connect(
+        func():
+            mobile_move = direction
+    )
+
+
+    button.button_up.connect(
+        func():
+            mobile_move = Vector2.ZERO
+    )
+
+
+    hud.add_child(
+        button
+    )
+
+
+# ============================================================
+# HUD UPDATE
+# ============================================================
+
+func update_hud() -> void:
+
+    if not hud:
+        return
+
+
+    hp_label.text = (
+        "HP %03d"
+        % hp
+    )
+
+
+    ammo_label.text = (
+        "%02d / %02d"
+        % [
+            ammo,
+            reserve_ammo
+        ]
+    )
+
+
+    score_label.text = (
+        "JOPIKS STRIKE  |  " +
+        "ROUND %02d  |  " +
+        "SCORE %05d  |  " +
+        "TIME %02d"
+        % [
+            round_number,
+            score,
+            max(
+                0,
+                int(round_time)
+            )
+        ]
+    )
